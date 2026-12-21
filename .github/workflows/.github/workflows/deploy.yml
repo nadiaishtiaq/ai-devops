@@ -1,0 +1,45 @@
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: ap-southeast-2
+  REPOSITORY: iris-app
+  CLUSTER: iris-cluster
+  SERVICE: iris-service
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        run: |
+          IMAGE=${{ steps.ecr.outputs.registry }}/$REPOSITORY:latest
+          docker build -t $IMAGE .
+          docker push $IMAGE
+
+      - name: Redeploy ECS service if it exists
+        run: |
+          STATUS=$(aws ecs describe-services --cluster $CLUSTER --services $SERVICE \
+            --query 'services[0].status' --output text 2>/dev/null || true)
+          if [ "$STATUS" = "ACTIVE" ]; then
+            aws ecs update-service --cluster $CLUSTER --service $SERVICE \
+              --force-new-deployment > /dev/null
+            echo "Deployment started"
+          else
+            echo "Service not found yet, so deployment was skipped"
+          fi
